@@ -27,7 +27,7 @@ type MascotState =
   | 'sleep'
   | 'idle';
 
-const ANYA_HEAD_SPRITE = '/assets/aistudio/chara_anya_1_973da0d1.webp';
+const ANYA_HEAD_SPRITE = 'assets/aistudio/chara_anya_1_973da0d1.webp';
 
 const HEH_LINES = [
   'Heh! Look at this deal! 👀',
