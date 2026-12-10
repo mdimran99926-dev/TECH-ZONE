@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import {
+  AnimatePresence,
+  AnimationPlaybackControls,
+  animate,
+  motion,
+  useMotionValue,
+} from 'motion/react';
 import { X } from 'lucide-react';
 import { formatBDT } from '../data/initialData';
 import { Product } from '../types';
@@ -39,19 +45,32 @@ const POKE_LINES = [
 
 export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
   const [minimized, setMinimized] = useState(false);
-  const [pos, setPos] = useState<{ x: number; y: number }>({ x: 24, y: 240 });
+  const [hasVisibleOrderBox, setHasVisibleOrderBox] = useState(false);
+  const [bubbleOnLeft, setBubbleOnLeft] = useState(false);
   const [facingLeft, setFacingLeft] = useState(false);
-  const [state, setState] = useState<MascotState>('idle');
+  const [state, setState] = useState<MascotState>('sit');
   const [targetProductId, setTargetProductId] = useState<string | null>(null);
   const [speech, setSpeech] = useState<string>('Waku Waku! এটার দারুণ অফার! 👀🥜');
   const [isBlinking, setIsBlinking] = useState(false);
   const [pupilOffset, setPupilOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
+  const mvX = useMotionValue(24);
+  const mvY = useMotionValue(240);
+
   const posRef = useRef({ x: 24, y: 240 });
-  const stateRef = useRef<MascotState>('idle');
+  const bubbleOnLeftRef = useRef(false);
+  const stateRef = useRef<MascotState>('sit');
   const facingLeftRef = useRef(false);
   const targetProductIdRef = useRef<string | null>(null);
+  const hasVisibleOrderBoxRef = useRef(false);
+
+  const xAnimRef = useRef<AnimationPlaybackControls | null>(null);
+  const yAnimRef = useRef<AnimationPlaybackControls | null>(null);
+  const isDroppingRef = useRef(false);
+  const dropTimerRef = useRef<number | null>(null);
+  const lastScrollYRef = useRef(typeof window !== 'undefined' ? window.scrollY : 0);
+  const switchCooldownUntilRef = useRef(0);
 
   const moveTimerRef = useRef<number | null>(null);
   const strollTimerRef = useRef<number | null>(null);
@@ -80,6 +99,75 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     targetProductIdRef.current = targetProductId;
   }, [targetProductId]);
 
+  useEffect(() => {
+    hasVisibleOrderBoxRef.current = hasVisibleOrderBox;
+  }, [hasVisibleOrderBox]);
+
+  useEffect(() => {
+    const unsubX = mvX.on('change', (x) => {
+      posRef.current.x = x;
+      const shouldBeLeft = x >= 175;
+      if (shouldBeLeft !== bubbleOnLeftRef.current) {
+        bubbleOnLeftRef.current = shouldBeLeft;
+        setBubbleOnLeft(shouldBeLeft);
+      }
+    });
+    const unsubY = mvY.on('change', (y) => {
+      posRef.current.y = y;
+    });
+    return () => {
+      unsubX();
+      unsubY();
+    };
+  }, [mvX, mvY]);
+
+  const stopMotionAnims = useCallback(() => {
+    if (xAnimRef.current) {
+      xAnimRef.current.stop();
+      xAnimRef.current = null;
+    }
+    if (yAnimRef.current) {
+      yAnimRef.current.stop();
+      yAnimRef.current = null;
+    }
+    if (dropTimerRef.current) {
+      window.clearTimeout(dropTimerRef.current);
+      dropTimerRef.current = null;
+    }
+    isDroppingRef.current = false;
+  }, []);
+
+  const snapTo = useCallback(
+    (x: number, y: number) => {
+      stopMotionAnims();
+      mvX.set(x);
+      mvY.set(y);
+      posRef.current = { x, y };
+      const shouldBeLeft = x >= 175;
+      if (shouldBeLeft !== bubbleOnLeftRef.current) {
+        bubbleOnLeftRef.current = shouldBeLeft;
+        setBubbleOnLeft(shouldBeLeft);
+      }
+    },
+    [mvX, mvY, stopMotionAnims]
+  );
+
+  const tweenX = useCallback(
+    (targetX: number, duration: number, ease: 'linear' | [number, number, number, number] = [0.22, 1, 0.36, 1]) => {
+      if (xAnimRef.current) xAnimRef.current.stop();
+      xAnimRef.current = animate(mvX, targetX, { duration, ease });
+    },
+    [mvX]
+  );
+
+  const tweenY = useCallback(
+    (targetY: number, duration: number, ease: 'linear' | [number, number, number, number] = [0.22, 1, 0.36, 1]) => {
+      if (yAnimRef.current) yAnimRef.current.stop();
+      yAnimRef.current = animate(mvY, targetY, { duration, ease });
+    },
+    [mvY]
+  );
+
   const clearMoveTimers = useCallback(() => {
     if (moveTimerRef.current) {
       window.clearTimeout(moveTimerRef.current);
@@ -105,12 +193,11 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     };
   };
 
-  // Anchor precisely to the Order Now button:
+  // Anchor precisely to the Order Now button (unclamped Y so she rides 1:1 upward on scroll!):
   // - walkY: shoes at SVG y=148 (93.6% of 158) step cleanly onto Order Now top border!
-  // - seatY: seated bottom & resting palms at SVG y=111 (70.2% of 158) rest on Order Now top border!
+  // - seatY: seated bottom & resting palms at SVG y=111 (69.5% of 158) rest on Order Now top border!
   const getOrderBtnAnchors = useCallback((cardEl: HTMLElement) => {
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
     const { isMobile, mascotW, mascotH } = getMascotDimensions();
     const prodId = cardEl.dataset.productCard;
     const btnEl = prodId
@@ -129,17 +216,46 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       seatX - 24
     );
 
-    const seatY = Math.max(66, Math.min(btnRect.top - mascotH * 0.695, vh - mascotH - 60));
-    const walkY = Math.max(66, Math.min(btnRect.top - mascotH * 0.936, vh - mascotH - 60));
+    const seatY = btnRect.top - mascotH * 0.695;
+    const walkY = btnRect.top - mascotH * 0.936;
 
     return { seatX, walkStartX, seatY, walkY, btnRect };
   }, []);
 
+  const getVisibleOrderCards = useCallback(() => {
+    const vh = window.innerHeight;
+    const isMobile = window.innerWidth < 640;
+    const topMin = isMobile ? 102 : 148;
+    const bottomMax = vh - (isMobile ? 76 : 24);
+    const cards = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-product-card]')
+    );
+
+    return cards.filter((el) => {
+      const pid = el.dataset.productCard;
+      const btn = pid
+        ? el.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
+        : null;
+      if (!btn) return false;
+      const r = btn.getBoundingClientRect();
+      return r.top >= topMin && r.bottom <= bottomMax && r.width > 40;
+    });
+  }, []);
+
   const moveToProductCard = useCallback(
-    (cardEl: HTMLElement, mode: 'walk' | 'run' | 'sit', customSpeech?: string) => {
+    (
+      cardEl: HTMLElement,
+      mode: 'walk' | 'run' | 'sit',
+      customSpeech?: string,
+      fromAbove = false
+    ) => {
       const { seatX, walkStartX, seatY, walkY } = getOrderBtnAnchors(cardEl);
       const prodId = cardEl.dataset.productCard ?? null;
+      const isSameCard = prodId !== null && prodId === targetProductIdRef.current;
+
       setTargetProductId(prodId);
+      setHasVisibleOrderBox(true);
+      switchCooldownUntilRef.current = performance.now() + 220;
 
       const matched = products.find((p) => p.id === prodId);
       if (customSpeech) {
@@ -153,23 +269,66 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       }
 
       clearMoveTimers();
+      stopMotionAnims();
 
       if (mode === 'sit') {
         setFacingLeft(false);
-        posRef.current = { x: seatX, y: seatY };
-        setPos({ x: seatX, y: seatY });
         setState('sit');
+
+        if (fromAbove || !hasVisibleOrderBoxRef.current) {
+          const { isMobile, mascotH } = getMascotDimensions();
+          const dropStartY = Math.min(
+            seatY - Math.round(mascotH * 0.85),
+            isMobile ? 48 : 74
+          );
+          if (!hasVisibleOrderBoxRef.current) {
+            mvX.set(seatX);
+          } else {
+            tweenX(seatX, 0.48, [0.22, 1, 0.36, 1]);
+          }
+          mvY.set(dropStartY);
+          isDroppingRef.current = true;
+          tweenY(seatY, 0.54, [0.22, 1, 0.36, 1]);
+          dropTimerRef.current = window.setTimeout(() => {
+            isDroppingRef.current = false;
+          }, 540);
+        } else {
+          tweenX(seatX, 0.32, [0.22, 1, 0.36, 1]);
+          tweenY(seatY, 0.32, [0.22, 1, 0.36, 1]);
+        }
         return;
       }
 
-      // Phase 1: Arrive smoothly on the left side of this product's Order Now box
+      // Strictly ONLY walk/run ON TOP OF an Order Now button!
+      // If switching to another card, drop swiftly from above onto the left edge of its Order Now box first.
       const landX = Math.max(8, walkStartX);
-      setFacingLeft(landX < posRef.current.x);
-      posRef.current = { x: landX, y: walkY };
-      setPos({ x: landX, y: walkY });
+      const arrivalDuration = mode === 'run' ? 320 : 460;
+
+      if (!isSameCard || !hasVisibleOrderBoxRef.current) {
+        const { isMobile, mascotH } = getMascotDimensions();
+        const dropStartY = Math.min(
+          walkY - Math.round(mascotH * 0.65),
+          isMobile ? 48 : 74
+        );
+        if (!hasVisibleOrderBoxRef.current) {
+          mvX.set(landX);
+        } else {
+          tweenX(landX, arrivalDuration / 1000, [0.22, 1, 0.36, 1]);
+        }
+        mvY.set(dropStartY);
+        isDroppingRef.current = true;
+        tweenY(walkY, arrivalDuration / 1000, [0.22, 1, 0.36, 1]);
+        dropTimerRef.current = window.setTimeout(() => {
+          isDroppingRef.current = false;
+        }, arrivalDuration);
+        setFacingLeft(landX < posRef.current.x);
+      } else {
+        setFacingLeft(landX < posRef.current.x);
+        tweenX(landX, arrivalDuration / 1000, 'linear');
+        tweenY(walkY, 0.2, [0.22, 1, 0.36, 1]);
+      }
       setState(mode);
 
-      const phase1Duration = mode === 'run' ? 540 : 850;
       moveTimerRef.current = window.setTimeout(() => {
         if (stateRef.current !== 'walk' && stateRef.current !== 'run') return;
 
@@ -178,11 +337,11 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
           : cardEl;
         const fresh = getOrderBtnAnchors(freshEl ?? cardEl);
 
-        // Phase 2: Step cleanly with bent knees across the top of the Order Now box!
+        // Phase 2: Walk smoothly straight across ONLY the top of the Order Now box!
         setFacingLeft(false);
-        posRef.current = { x: fresh.seatX, y: fresh.walkY };
-        setPos({ x: fresh.seatX, y: fresh.walkY });
         setState('walk');
+        tweenX(fresh.seatX, 1.15, 'linear');
+        mvY.set(fresh.walkY);
 
         strollTimerRef.current = window.setTimeout(() => {
           if (stateRef.current !== 'walk') return;
@@ -191,19 +350,28 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
             : cardEl;
           const settled = getOrderBtnAnchors(settleEl ?? cardEl);
 
-          // Phase 3: Bend knees & sit calmly right on top of the Order Now button!
+          // Phase 3: Sit straight and calmly on top of the Order Now box!
           setFacingLeft(false);
-          posRef.current = { x: settled.seatX, y: settled.seatY };
-          setPos({ x: settled.seatX, y: settled.seatY });
+          tweenX(settled.seatX, 0.22, [0.22, 1, 0.36, 1]);
+          tweenY(settled.seatY, 0.24, [0.22, 1, 0.36, 1]);
           const strikeHeh = Math.random() < 0.4;
           setState(strikeHeh ? 'heh' : 'sit');
           if (strikeHeh && !customSpeech) {
             setSpeech(HEH_LINES[Math.floor(Math.random() * HEH_LINES.length)]);
           }
-        }, 1250);
-      }, phase1Duration);
+        }, 1200);
+      }, arrivalDuration);
     },
-    [clearMoveTimers, getOrderBtnAnchors, products]
+    [
+      clearMoveTimers,
+      getOrderBtnAnchors,
+      mvX,
+      mvY,
+      products,
+      stopMotionAnims,
+      tweenX,
+      tweenY,
+    ]
   );
 
   // Walk strictly back & forth ON TOP OF the current Order Now button
@@ -214,37 +382,50 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     if (!cardEl) return false;
 
     const { seatX, walkStartX, seatY, walkY, btnRect } = getOrderBtnAnchors(cardEl);
-    if (btnRect.top < 115 || btnRect.bottom > window.innerHeight - 62) return false;
+    const isMobile = window.innerWidth < 640;
+    if (
+      btnRect.top < (isMobile ? 54 : 96) ||
+      btnRect.bottom > window.innerHeight - (isMobile ? 76 : 24)
+    ) {
+      return false;
+    }
 
     clearMoveTimers();
+    stopMotionAnims();
     setFacingLeft(true);
-    posRef.current = { x: walkStartX, y: walkY };
-    setPos({ x: walkStartX, y: walkY });
     setState('walk');
     setSpeech('Order Now তে ক্লিক করবে? 👀');
+    tweenX(walkStartX, 1.15, 'linear');
+    tweenY(walkY, 0.2, [0.22, 1, 0.36, 1]);
 
     moveTimerRef.current = window.setTimeout(() => {
       if (stateRef.current !== 'walk') return;
+      const fresh = getOrderBtnAnchors(cardEl);
       setFacingLeft(false);
-      posRef.current = { x: seatX, y: walkY };
-      setPos({ x: seatX, y: walkY });
+      tweenX(fresh.seatX, 1.15, 'linear');
+      mvY.set(fresh.walkY);
 
       strollTimerRef.current = window.setTimeout(() => {
         if (stateRef.current !== 'walk') return;
-        posRef.current = { x: seatX, y: seatY };
-        setPos({ x: seatX, y: seatY });
+        const settled = getOrderBtnAnchors(cardEl);
+        tweenX(settled.seatX, 0.22, [0.22, 1, 0.36, 1]);
+        tweenY(settled.seatY, 0.24, [0.22, 1, 0.36, 1]);
         setState('sit');
         setSpeech('Waku Waku! এটার দারুণ অফার! 👀🥜');
-      }, 1250);
-    }, 1250);
+      }, 1200);
+    }, 1200);
 
     return true;
-  }, [clearMoveTimers, getOrderBtnAnchors]);
+  }, [clearMoveTimers, getOrderBtnAnchors, mvY, stopMotionAnims, tweenX, tweenY]);
 
   const pickNextProductSpot = useCallback(
-    (mode: 'walk' | 'run' = 'walk') => {
+    (
+      mode: 'walk' | 'run' | 'sit' = 'walk',
+      options?: { preferBottom?: boolean; fromAbove?: boolean; force?: boolean }
+    ) => {
       if (typeof window === 'undefined') return;
       if (
+        !options?.force &&
         mode === 'walk' &&
         (stateRef.current === 'drag' ||
           stateRef.current === 'waku_waku' ||
@@ -257,44 +438,54 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
         return;
       }
 
-      if (mode === 'walk' && targetProductIdRef.current && Math.random() < 0.5) {
+      if (
+        !options?.force &&
+        mode === 'walk' &&
+        targetProductIdRef.current &&
+        Math.random() < 0.55
+      ) {
         if (strollOnCurrentOrderBox()) return;
       }
 
-      const vh = window.innerHeight;
-      const cards = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-product-card]')
-      );
-
-      const visibleCards = cards.filter((el) => {
-        const pid = el.dataset.productCard;
-        const btn = pid
-          ? el.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
-          : null;
-        const r = (btn ?? el).getBoundingClientRect();
-        return r.top >= 120 && r.bottom <= vh - 66 && r.width > 40;
-      });
+      const visibleCards = getVisibleOrderCards();
 
       if (visibleCards.length > 0) {
         const others = visibleCards.filter(
           (c) => c.dataset.productCard !== targetProductIdRef.current
         );
-        const pool = others.length > 0 ? others : visibleCards;
+        let pool = others.length > 0 ? others : visibleCards;
+
+        if (options?.preferBottom && pool.length > 1) {
+          const withTop = pool.map((el) => {
+            const pid = el.dataset.productCard;
+            const btn = pid
+              ? el.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
+              : null;
+            return { el, top: (btn ?? el).getBoundingClientRect().top };
+          });
+          const maxTop = Math.max(...withTop.map((item) => item.top));
+          pool = withTop
+            .filter((item) => item.top >= maxTop - 36)
+            .map((item) => item.el);
+        }
+
         const chosen = pool[Math.floor(Math.random() * pool.length)];
-        moveToProductCard(chosen, mode);
+        moveToProductCard(chosen, mode, undefined, options?.fromAbove);
       } else {
-        const { mascotH } = getMascotDimensions();
-        const parkX = 16;
-        const parkY = Math.max(150, vh - mascotH - 82);
-        setFacingLeft(false);
-        posRef.current = { x: parkX, y: parkY };
-        setPos({ x: parkX, y: parkY });
-        setState('idle');
+        // Strictly Order-Now-only: hide cleanly when no Order Now button is visible in viewport
+        clearMoveTimers();
+        stopMotionAnims();
         setTargetProductId(null);
-        setSpeech('নিচে প্রোডাক্টে আসো! 🥜');
+        setHasVisibleOrderBox(false);
       }
     },
-    [moveToProductCard, strollOnCurrentOrderBox]
+    [
+      clearMoveTimers,
+      getVisibleOrderCards,
+      moveToProductCard,
+      stopMotionAnims,
+      strollOnCurrentOrderBox,
+    ]
   );
 
   // Peanut Button: Run straight to the highest-discounted product on the page
@@ -311,7 +502,7 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     );
     const best = sorted[0];
     if (!best) {
-      pickNextProductSpot('run');
+      pickNextProductSpot('run', { force: true });
       return;
     }
 
@@ -319,43 +510,63 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     if (el) {
       const rect = el.getBoundingClientRect();
       const vh = window.innerHeight;
-      if (rect.top < 75 || rect.bottom > vh - 75) {
+      if (rect.top < 80 || rect.bottom > vh - 75) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         window.setTimeout(() => {
           moveToProductCard(
             el,
             'run',
-            `Peanuts! Best deal: -${best.discountPercent ?? 20}% off! 🥜`
+            `Peanuts! Best deal: -${best.discountPercent ?? 20}% off! 🥜`,
+            true
           );
         }, 420);
       } else {
         moveToProductCard(
           el,
           'run',
-          `Peanuts! Best deal: -${best.discountPercent ?? 20}% off! 🥜`
+          `Peanuts! Best deal: -${best.discountPercent ?? 20}% off! 🥜`,
+          true
         );
       }
     }
   };
 
-  // Initial landing & periodic Order Now strolls
+  // Initial landing onto visible Order Now box & periodic Order Now strolls
   useEffect(() => {
     if (minimized) return;
 
     const initTimer = window.setTimeout(() => {
-      pickNextProductSpot('walk');
-    }, 550);
+      pickNextProductSpot('sit', { fromAbove: true, force: true });
+    }, 300);
 
     const roamInterval = window.setInterval(() => {
-      pickNextProductSpot('walk');
+      if (hasVisibleOrderBoxRef.current) {
+        pickNextProductSpot('walk');
+      }
     }, 9500);
 
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(roamInterval);
       clearMoveTimers();
+      stopMotionAnims();
     };
-  }, [minimized, pickNextProductSpot, clearMoveTimers]);
+  }, [minimized, pickNextProductSpot, clearMoveTimers, stopMotionAnims]);
+
+  // Re-anchor cleanly when products/category/filter changes
+  useEffect(() => {
+    if (minimized) return;
+    const syncTimer = window.setTimeout(() => {
+      const pid = targetProductIdRef.current;
+      const existing = pid
+        ? document.querySelector<HTMLElement>(`[data-product-card="${pid}"]`)
+        : null;
+      if (!existing) {
+        pickNextProductSpot('sit', { fromAbove: true, force: true });
+      }
+    }, 180);
+    return () => window.clearTimeout(syncTimer);
+  }, [products, minimized, pickNextProductSpot]);
 
   // Cursor glint tracking, proximity 'Heh' tease, and 10s inactivity Sleep cycle
   useEffect(() => {
@@ -367,12 +578,13 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
 
       if (stateRef.current === 'sleep' || stateRef.current === 'yawn') {
         setFacingLeft(false);
-        setState(targetProductIdRef.current ? 'sit' : 'idle');
+        setState('sit');
         setSpeech('Waku! I’m awake! ✨');
       }
 
       sleepTimerRef.current = window.setTimeout(() => {
         if (
+          !hasVisibleOrderBoxRef.current ||
           stateRef.current === 'drag' ||
           stateRef.current === 'waku_waku' ||
           stateRef.current === 'poke'
@@ -392,6 +604,7 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
 
     const handlePointer = (clientX: number, clientY: number) => {
       resetSleepTimer();
+      if (!hasVisibleOrderBoxRef.current) return;
 
       const { mascotW, mascotH } = getMascotDimensions();
       const eyeCenterX = posRef.current.x + mascotW * 0.5;
@@ -447,45 +660,93 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
     return () => window.clearInterval(blinkInt);
   }, [minimized]);
 
-  // Keep locked onto the Order Now box during scroll/resize
+  // 1:1 Scroll-Ride Physics + Drop-From-Above onto Newly Arrived Order Now Boxes
   useEffect(() => {
     if (minimized) return;
 
     const handleScroll = () => {
-      if (isDragging) return;
-      if (
-        stateRef.current === 'walk' ||
-        stateRef.current === 'run' ||
-        stateRef.current === 'drag'
-      ) {
-        return;
-      }
+      const currentScrollY = window.scrollY;
+      const scrollingDown = currentScrollY >= lastScrollYRef.current;
+      lastScrollYRef.current = currentScrollY;
+
+      if (isDragging || stateRef.current === 'drag') return;
+
+      const vh = window.innerHeight;
+      const isMobile = window.innerWidth < 640;
+      const topExitThreshold = isMobile ? 40 : 76;
+      const bottomExitMargin = isMobile ? 74 : 20;
 
       if (!targetProductIdRef.current) {
-        pickNextProductSpot('walk');
+        const visible = getVisibleOrderCards();
+        if (visible.length > 0) {
+          const chosen = scrollingDown ? visible[0] : visible[visible.length - 1];
+          moveToProductCard(chosen, 'sit', undefined, true);
+        }
         return;
       }
 
       const el = document.querySelector<HTMLElement>(
         `[data-product-card="${targetProductIdRef.current}"]`
       );
-      if (!el) return;
-      const btn = el.querySelector<HTMLElement>(
-        `[data-order-now-btn="${targetProductIdRef.current}"]`
-      );
-      const r = (btn ?? el).getBoundingClientRect();
-      const vh = window.innerHeight;
+      if (!el) {
+        pickNextProductSpot('sit', { preferBottom: scrollingDown, fromAbove: true, force: true });
+        return;
+      }
 
-      if (r.top < 110 || r.bottom > vh - 60) {
-        if (stateRef.current !== 'sleep' && stateRef.current !== 'waku_waku') {
-          pickNextProductSpot('walk');
+      const { seatX, seatY, walkY, btnRect } = getOrderBtnAnchors(el);
+
+      // Keep riding smoothly upward with her Order Now box until it reaches the top header,
+      // OR switch when scrolled off below the viewport!
+      const exitedTop = btnRect.top < topExitThreshold;
+      const exitedBottom = btnRect.bottom > vh - bottomExitMargin;
+
+      if (exitedTop || exitedBottom) {
+        if (performance.now() < switchCooldownUntilRef.current) return;
+
+        const visibleCards = getVisibleOrderCards();
+        const others = visibleCards.filter(
+          (c) => c.dataset.productCard !== targetProductIdRef.current
+        );
+
+        if (others.length > 0) {
+          let pool = others;
+          if (scrollingDown || exitedTop) {
+            const withTop = others.map((card) => {
+              const pid = card.dataset.productCard;
+              const b = pid
+                ? card.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
+                : null;
+              return { card, top: (b ?? card).getBoundingClientRect().top };
+            });
+            const maxTop = Math.max(...withTop.map((i) => i.top));
+            pool = withTop
+              .filter((i) => i.top >= maxTop - 36)
+              .map((i) => i.card);
+          }
+
+          const nextCard = pool[Math.floor(Math.random() * pool.length)];
+          moveToProductCard(nextCard, 'sit', undefined, true);
+        } else if (visibleCards.length === 0) {
+          clearMoveTimers();
+          stopMotionAnims();
+          setTargetProductId(null);
+          setHasVisibleOrderBox(false);
         }
         return;
       }
 
-      const { seatX, seatY } = getOrderBtnAnchors(el);
-      posRef.current = { x: seatX, y: seatY };
-      setPos({ x: seatX, y: seatY });
+      // Locked 1:1 onto her Order Now box during scroll!
+      if (stateRef.current === 'walk' || stateRef.current === 'run') {
+        if (yAnimRef.current) {
+          yAnimRef.current.stop();
+          yAnimRef.current = null;
+        }
+        mvY.set(walkY);
+      } else if (isDroppingRef.current) {
+        tweenY(seatY, 0.3, [0.22, 1, 0.36, 1]);
+      } else {
+        snapTo(seatX, seatY);
+      }
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
@@ -494,13 +755,26 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleScroll);
     };
-  }, [getOrderBtnAnchors, isDragging, minimized, pickNextProductSpot]);
+  }, [
+    clearMoveTimers,
+    getOrderBtnAnchors,
+    getVisibleOrderCards,
+    isDragging,
+    minimized,
+    moveToProductCard,
+    mvY,
+    pickNextProductSpot,
+    snapTo,
+    stopMotionAnims,
+    tweenY,
+  ]);
 
   // Pointer Drag & Drop + Poke handling
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     clearMoveTimers();
+    stopMotionAnims();
 
     dragStartRef.current = {
       pointerX: e.clientX,
@@ -530,9 +804,8 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
         const vh = window.innerHeight;
         const { mascotW, mascotH } = getMascotDimensions();
         const nextX = Math.min(Math.max(8, start.origX + dx), vw - mascotW - 8);
-        const nextY = Math.min(Math.max(52, start.origY + dy), vh - mascotH - 40);
-        posRef.current = { x: nextX, y: nextY };
-        setPos({ x: nextX, y: nextY });
+        const nextY = Math.min(Math.max(40, start.origY + dy), vh - mascotH - 40);
+        snapTo(nextX, nextY);
       }
     };
 
@@ -548,7 +821,7 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
         const cards = Array.from(
           document.querySelectorAll<HTMLElement>('[data-product-card]')
         );
-        const droppedOn = cards.find((card) => {
+        let droppedOn = cards.find((card) => {
           const r = card.getBoundingClientRect();
           return (
             upEvt.clientX >= r.left - 12 &&
@@ -558,9 +831,30 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
           );
         });
 
+        // Strictly Order-Now-only: if released outside a card, sit on the nearest visible Order Now box
+        if (!droppedOn) {
+          const visible = getVisibleOrderCards();
+          let bestDist = Infinity;
+          visible.forEach((card) => {
+            const pid = card.dataset.productCard;
+            const btn = pid
+              ? card.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
+              : null;
+            const r = (btn ?? card).getBoundingClientRect();
+            const d = Math.hypot(
+              upEvt.clientX - (r.left + r.width / 2),
+              upEvt.clientY - (r.top + r.height / 2)
+            );
+            if (d < bestDist) {
+              bestDist = d;
+              droppedOn = card;
+            }
+          });
+        }
+
         if (droppedOn) {
           const prod = products.find(
-            (p) => p.id === droppedOn.dataset.productCard
+            (p) => p.id === droppedOn?.dataset.productCard
           );
           setFacingLeft(false);
           moveToProductCard(
@@ -571,10 +865,8 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
               : 'Heh! Nice drop!'
           );
         } else {
-          setFacingLeft(false);
           setTargetProductId(null);
-          setState('idle');
-          setSpeech('Whew! Safe landing!');
+          setHasVisibleOrderBox(false);
         }
         return;
       }
@@ -582,7 +874,7 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       // Tap / Poke!
       if (stateRef.current === 'sleep' || stateRef.current === 'yawn') {
         setFacingLeft(false);
-        setState(targetProductIdRef.current ? 'sit' : 'idle');
+        setState('sit');
         setSpeech('Ehh?! I was dreaming of peanuts!');
         return;
       }
@@ -591,7 +883,7 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       setState('poke');
       setSpeech(POKE_LINES[Math.floor(Math.random() * POKE_LINES.length)]);
       pokeTimerRef.current = window.setTimeout(() => {
-        pickNextProductSpot('run');
+        pickNextProductSpot('run', { force: true });
       }, 920);
     };
 
@@ -619,13 +911,17 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
       headpatTimerRef.current = null;
     }
     if (stateRef.current === 'waku_waku') {
-      setState(targetProductIdRef.current ? 'sit' : 'idle');
+      setState('sit');
     }
   };
 
   const targetProduct = targetProductId
     ? products.find((p) => p.id === targetProductId) ?? null
     : null;
+
+  if (!minimized && !hasVisibleOrderBox) {
+    return null;
+  }
 
   if (minimized) {
     return (
@@ -645,23 +941,14 @@ export function ChibiMascot({ products, onInspectProduct }: ChibiMascotProps) {
   }
 
   const isWalkingOrRunning = state === 'walk' || state === 'run';
-  const showBubbleOnLeft = pos.x >= 175;
+  const showBubbleOnLeft = bubbleOnLeft;
   const strideDur = state === 'run' ? 0.36 : 0.58;
 
   return (
     <motion.div
       aria-live="polite"
-      className="fixed top-0 left-0 z-40 pointer-events-none select-none"
-      animate={{ x: pos.x, y: pos.y }}
-      transition={
-        isDragging
-          ? { duration: 0 }
-          : {
-              type: 'tween',
-              duration: state === 'run' ? 0.54 : state === 'walk' ? 1.2 : 0.24,
-              ease: state === 'walk' ? 'linear' : [0.22, 1, 0.36, 1],
-            }
-      }
+      className="fixed top-0 left-0 z-30 pointer-events-none select-none"
+      style={{ x: mvX, y: mvY }}
     >
       <div className="relative pointer-events-auto">
         {/* Ambient Sparkles & Pink Music Notes */}

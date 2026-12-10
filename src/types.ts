@@ -14,12 +14,21 @@ export type VisualKind =
   | 'gaming'
   | 'camera'
   | 'speaker'
+  | 'keyboard'
+  | 'tablet'
+  | 'powerbank'
+  | 'mouse'
   | 'polo'
   | 'hoodie'
   | 'kids_tee'
   | 'bag'
   | 'sunglasses'
-  | 'watch_fashion';
+  | 'watch_fashion'
+  | 'denim_jacket'
+  | 'running_shoes'
+  | 'backpack'
+  | 'cap'
+  | 'silk_dress';
 
 export interface Product {
   id: string;

@@ -27,7 +27,7 @@ import {
 } from './types';
 
 const STORAGE_KEYS = {
-  products: 'tz_fz_products_v1',
+  products: 'tz_fz_products_v2',
   orders: 'tz_fz_orders_v1',
   cart: 'tz_fz_cart_v1',
   wishlist: 'tz_fz_wishlist_v1',
@@ -43,6 +43,19 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+function loadProductsWithCatalogUpgrade(): Product[] {
+  const v2 = readStorage<Product[] | null>(STORAGE_KEYS.products, null);
+  if (v2 && v2.length > 0) return v2;
+
+  const v1 = readStorage<Product[] | null>('tz_fz_products_v1', null);
+  if (v1 && v1.length > 0) {
+    const builtinIds = new Set(INITIAL_PRODUCTS.map((p) => p.id));
+    const customAdded = v1.filter((p) => !builtinIds.has(p.id));
+    return [...customAdded, ...INITIAL_PRODUCTS];
+  }
+  return INITIAL_PRODUCTS;
+}
+
 export default function App() {
   const [activeBrand, setActiveBrand] = useState<StoreBrand>('techzone');
   const [activeView, setActiveView] = useState<AppView>('storefront');
@@ -50,9 +63,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAnnouncement, setShowAnnouncement] = useState(true);
 
-  const [products, setProducts] = useState<Product[]>(() =>
-    readStorage<Product[]>(STORAGE_KEYS.products, INITIAL_PRODUCTS)
-  );
+  const [products, setProducts] = useState<Product[]>(loadProductsWithCatalogUpgrade);
   const [orders, setOrders] = useState<Order[]>(() =>
     readStorage<Order[]>(STORAGE_KEYS.orders, INITIAL_ORDERS)
   );
