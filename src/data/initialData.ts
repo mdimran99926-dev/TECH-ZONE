@@ -1,8 +1,8 @@
 import { CategoryItem, Customer, Order, Product, SalesDataPoint } from '../types';
 
 export const HERO_ASSETS = {
-  techzone: '/src/assets/images/hero_techzone_gadgets_1796908454099.jpg',
-  fashionzone: '/src/assets/images/hero_fashionzone_collection_1796908454544.jpg',
+  techzone: 'assets/images/hero_techzone_gadgets_1796908454099.jpg',
+  fashionzone: 'assets/images/hero_fashionzone_collection_1796908454544.jpg',
 };
 
 export const STORE_CATEGORIES: CategoryItem[] = [
@@ -43,7 +43,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Always-on AMOLED display, dual-frequency GPS, heart rate and sleep tracking, and 5ATM water resistance.',
     variants: { colors: ['Midnight Black', 'Starlight Silver'], sizes: ['41mm', '45mm'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_smartwatch_watch9_1796908454591.jpg',
+    imageUrl: 'assets/images/product_smartwatch_watch9_1796908454591.jpg',
     featured: true,
   },
   {
@@ -60,7 +60,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Hybrid active noise cancellation, 45-hour battery life, plush memory foam earcups, and spatial audio support.',
     variants: { colors: ['Matte Black', 'Titanium Gray'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_headphones_pro_1796908454692.jpg',
+    imageUrl: 'assets/images/product_headphones_pro_1796908454692.jpg',
     featured: true,
   },
   {
@@ -77,7 +77,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Adaptive audio transparency, MagSafe USB-C charging case, and precision spatial acoustic drivers.',
     variants: { colors: ['Ceramic White'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_airpods_pro_1796922403786.jpg',
+    imageUrl: 'assets/images/product_airpods_pro_1796922403786.jpg',
     featured: true,
   },
   {
@@ -94,7 +94,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Aerospace titanium frame, 48MP Pro camera system with 5x telephoto zoom, and all-day battery performance.',
     variants: { colors: ['Natural Titanium', 'Deep Violet'], sizes: ['256GB', '512GB'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_iphone_pro_1796922404781.jpg',
+    imageUrl: 'assets/images/product_iphone_pro_1796922404781.jpg',
     featured: true,
   },
   {
@@ -111,7 +111,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Silent fanless aluminum chassis, Liquid Retina display, 16GB unified memory, and 18-hour battery life.',
     variants: { colors: ['Space Black', 'Silver'], sizes: ['256GB', '512GB'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_macbook_air_1796922404412.jpg',
+    imageUrl: 'assets/images/product_macbook_air_1796922404412.jpg',
     featured: true,
   },
   {
@@ -265,7 +265,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Breathable chiffon floral midi dress with flutter sleeves, tailored waist tie, and soft inner lining.',
     variants: { colors: ['Blush Pink', 'Lavender'], sizes: ['S', 'M', 'L', 'XL'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_floral_dress_1796908453989.jpg',
+    imageUrl: 'assets/images/product_floral_dress_1796908453989.jpg',
     featured: true,
   },
   {
@@ -282,7 +282,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Clean low-top court silhouette crafted in supple vegan leather with cushioned memory-foam insoles.',
     variants: { colors: ['Pure White'], sizes: ['40', '41', '42', '43', '44'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_white_sneakers_1796908454365.jpg',
+    imageUrl: 'assets/images/product_white_sneakers_1796908454365.jpg',
     featured: true,
   },
   {
@@ -299,7 +299,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: '220 GSM combed cotton pique knit with structured collar, breathable weave, and modern tailored fit.',
     variants: { colors: ['Obsidian Black', 'Navy Blue'], sizes: ['M', 'L', 'XL', 'XXL'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_mens_polo_1796922404528.jpg',
+    imageUrl: 'assets/images/product_mens_polo_1796922404528.jpg',
     featured: true,
   },
   {
@@ -316,7 +316,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Heavyweight 380 GSM brushed French terry hoodie with double-lined hood and kangaroo pocket.',
     variants: { colors: ['Warm Sand', 'Charcoal'], sizes: ['M', 'L', 'XL'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_fleece_hoodie_1796922406101.jpg',
+    imageUrl: 'assets/images/product_fleece_hoodie_1796922406101.jpg',
     featured: true,
   },
   {
@@ -333,7 +333,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     description: 'Everyday structured tote with reinforced top handles, zip closure, and dedicated 14-inch laptop sleeve.',
     variants: { colors: ['Plum Violet', 'Espresso'] },
     visualKind: 'photo',
-    imageUrl: '/src/assets/images/product_leather_tote_1796922407470.jpg',
+    imageUrl: 'assets/images/product_leather_tote_1796922407470.jpg',
     featured: true,
   },
   {
@@ -489,7 +489,7 @@ export const INITIAL_ORDERS: Order[] = [
         price: 24999,
         selectedColor: 'Ceramic White',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_airpods_pro_1796922403786.jpg',
+        imageUrl: 'assets/images/product_airpods_pro_1796922403786.jpg',
       },
     ],
     subtotal: 24999,
@@ -517,7 +517,7 @@ export const INITIAL_ORDERS: Order[] = [
         selectedColor: 'Midnight Black',
         selectedSize: '45mm',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_smartwatch_watch9_1796908454591.jpg',
+        imageUrl: 'assets/images/product_smartwatch_watch9_1796908454591.jpg',
       },
     ],
     subtotal: 18500,
@@ -545,7 +545,7 @@ export const INITIAL_ORDERS: Order[] = [
         selectedColor: 'Natural Titanium',
         selectedSize: '256GB',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_iphone_pro_1796922404781.jpg',
+        imageUrl: 'assets/images/product_iphone_pro_1796922404781.jpg',
       },
     ],
     subtotal: 129999,
@@ -572,7 +572,7 @@ export const INITIAL_ORDERS: Order[] = [
         price: 14990,
         selectedColor: 'Matte Black',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_headphones_pro_1796908454692.jpg',
+        imageUrl: 'assets/images/product_headphones_pro_1796908454692.jpg',
       },
     ],
     subtotal: 14990,
@@ -600,7 +600,7 @@ export const INITIAL_ORDERS: Order[] = [
         selectedColor: 'Blush Pink',
         selectedSize: 'M',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_floral_dress_1796908453989.jpg',
+        imageUrl: 'assets/images/product_floral_dress_1796908453989.jpg',
       },
     ],
     subtotal: 1499,
