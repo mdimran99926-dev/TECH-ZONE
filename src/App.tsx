@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutView } from './components/CheckoutView';
-import { ChibiMascot } from './components/ChibiMascot';
+import { PikachuMascot } from './components/PikachuMascot';
 import { FloatingQuickActions } from './components/FloatingQuickActions';
 import { Header } from './components/Header';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -81,7 +81,7 @@ export default function App() {
         selectedColor: 'Blush Pink',
         selectedSize: 'M',
         visualKind: 'photo',
-        imageUrl: '/src/assets/images/product_floral_dress_1796908453989.jpg',
+        imageUrl: 'assets/images/product_floral_dress_1796908453989.jpg',
       },
     ])
   );
@@ -557,7 +557,7 @@ export default function App() {
       />
 
       {activeView === 'storefront' && (
-        <ChibiMascot
+        <PikachuMascot
           products={products}
           onInspectProduct={(p) => setQuickViewProduct(p)}
         />
