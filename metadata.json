@@ -1,0 +1,6 @@
+{
+  "name": "TechZone & FashionZone Store",
+  "description": "Modern dual-storefront e-commerce platform for smart gadgets and apparel with bKash/Nagad/Card checkout and an interactive admin analytics dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
