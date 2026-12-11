@@ -503,21 +503,21 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
         const destY = phys.afterLandMode === 'sit' ? seatY : walkY;
 
         // Smooth gentle steering toward Order Now box X
-        phys.x += (destX - phys.x) * Math.min(1, dt * 3.8);
+        phys.x += (destX - phys.x) * Math.min(1, dt * 4.8);
 
-        // Slow, graceful parachute descent speed (~95-150 px/s)
+        // Graceful parachute descent speed (~145-235 px/s)
         const diffY = destY - phys.y;
         if (diffY > 0) {
-          const speed = Math.min(150, Math.max(92, diffY * 0.62));
+          const speed = Math.min(235, Math.max(145, diffY * 0.95));
           phys.y = Math.min(destY, phys.y + speed * dt);
         } else {
-          phys.y = Math.max(destY, phys.y - 135 * dt);
+          phys.y = Math.max(destY, phys.y - 200 * dt);
         }
 
         // Soft side-to-side balloon breeze sway (fades out cleanly right as paws touch the box)
         const remainingY = Math.abs(destY - phys.y);
         const swayAmp = Math.min(1, remainingY / 55) * 14;
-        const swayX = Math.sin(elapsed * 3.1) * swayAmp;
+        const swayX = Math.sin(elapsed * 3.4) * swayAmp;
 
         const winW = window.innerWidth;
         const { mascotW: curW } = getMascotDimensions();
