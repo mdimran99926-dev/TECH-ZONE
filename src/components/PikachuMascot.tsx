@@ -79,7 +79,9 @@ const SHIME = {
   s46: spriteUrl('shime46_5866a27a.png'),
 } as const;
 
-const SPRITE_SEQUENCES: Record<PetState | 'drop', { frames: string[]; intervalMs: number }> = {
+type SequenceKey = PetState | 'drop';
+
+const SPRITE_SEQUENCES: Record<SequenceKey, { frames: string[]; intervalMs: number }> = {
   walk: {
     frames: [SHIME.s1, SHIME.s2, SHIME.s5, SHIME.s3],
     intervalMs: 145,
@@ -89,8 +91,8 @@ const SPRITE_SEQUENCES: Record<PetState | 'drop', { frames: string[]; intervalMs
     intervalMs: 105,
   },
   drop: {
-    frames: [SHIME.s4, SHIME.s18],
-    intervalMs: 185,
+    frames: [SHIME.s4, SHIME.s18, SHIME.s18, SHIME.s4],
+    intervalMs: 260,
   },
   sit: {
     frames: [
@@ -196,6 +198,17 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
   const yAnimRef = useRef<AnimationPlaybackControls | null>(null);
   const isDroppingRef = useRef(false);
   const dropTimerRef = useRef<number | null>(null);
+  const dropRafRef = useRef<number | null>(null);
+  const dropPhysicsRef = useRef<{
+    active: boolean;
+    cardId: string;
+    x: number;
+    y: number;
+    startTime: number;
+    lastTime: number;
+    afterLandMode: 'sit' | 'walk' | 'run';
+    customSpeech?: string;
+  } | null>(null);
   const lastScrollYRef = useRef(typeof window !== 'undefined' ? window.scrollY : 0);
   const switchCooldownUntilRef = useRef(0);
 
@@ -255,7 +268,7 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
   }, [mvX, mvY]);
 
   // Sprite Frame Ticker
-  const activeSequenceKey: PetState | 'drop' = isDropping ? 'drop' : state;
+  const activeSequenceKey: SequenceKey = isDropping ? 'drop' : state;
   const activeSequence = SPRITE_SEQUENCES[activeSequenceKey];
 
   useEffect(() => {
@@ -285,6 +298,14 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       window.clearTimeout(dropTimerRef.current);
       dropTimerRef.current = null;
     }
+    if (dropRafRef.current) {
+      window.cancelAnimationFrame(dropRafRef.current);
+      dropRafRef.current = null;
+    }
+    if (dropPhysicsRef.current) {
+      dropPhysicsRef.current.active = false;
+      dropPhysicsRef.current = null;
+    }
     isDroppingRef.current = false;
     setIsDropping(false);
   }, []);
@@ -292,10 +313,12 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
   const snapTo = useCallback(
     (x: number, y: number) => {
       stopMotionAnims();
-      mvX.set(x);
-      mvY.set(y);
-      posRef.current = { x, y };
-      const shouldBeLeft = x >= 175;
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      mvX.set(rx);
+      mvY.set(ry);
+      posRef.current = { x: rx, y: ry };
+      const shouldBeLeft = rx >= 175;
       if (shouldBeLeft !== bubbleOnLeftRef.current) {
         bubbleOnLeftRef.current = shouldBeLeft;
         setBubbleOnLeft(shouldBeLeft);
@@ -311,7 +334,7 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       ease: 'linear' | [number, number, number, number] = [0.22, 1, 0.36, 1]
     ) => {
       if (xAnimRef.current) xAnimRef.current.stop();
-      xAnimRef.current = animate(mvX, targetX, { duration, ease });
+      xAnimRef.current = animate(mvX, Math.round(targetX), { duration, ease });
     },
     [mvX]
   );
@@ -323,7 +346,7 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       ease: 'linear' | [number, number, number, number] = [0.22, 1, 0.36, 1]
     ) => {
       if (yAnimRef.current) yAnimRef.current.stop();
-      yAnimRef.current = animate(mvY, targetY, { duration, ease });
+      yAnimRef.current = animate(mvY, Math.round(targetY), { duration, ease });
     },
     [mvY]
   );
@@ -347,10 +370,10 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
     }
   }, []);
 
-  // 128x128 Shimeji sprites sit flush on the bottom of their square canvas
+  // Native 128x128 desktop / 96x96 mobile for razor-sharp outline clarity (no downscale blur!)
   const getMascotDimensions = () => {
     const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
-    const size = isMobile ? 84 : 104;
+    const size = isMobile ? 96 : 128;
     return {
       isMobile,
       mascotW: size,
@@ -405,6 +428,172 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
     });
   }, []);
 
+  // Slow Balloon Parachute Float: inflates balloons and floats gently down with horizontal wind sway
+  const startBalloonDrop = useCallback(
+    (
+      cardEl: HTMLElement,
+      startX: number,
+      startY: number,
+      afterLandMode: 'sit' | 'walk' | 'run' = 'sit',
+      customSpeech?: string
+    ) => {
+      const prodId = cardEl.dataset.productCard ?? null;
+      if (!prodId) return;
+
+      clearMoveTimers();
+      stopMotionAnims();
+
+      setTargetProductId(prodId);
+      setHasVisibleOrderBox(true);
+      switchCooldownUntilRef.current = performance.now() + 260;
+
+      const matched = products.find((p) => p.id === prodId);
+      if (customSpeech) {
+        setSpeech(customSpeech);
+      } else if (matched?.discountPercent && matched.discountPercent >= 15) {
+        setSpeech(`বেলুন নিয়ে আসছি! -${matched.discountPercent}% অফার! 🎈`);
+      } else {
+        setSpeech('Wheee! বেলুন ফুলিয়ে আস্তে নামছি! 🎈');
+      }
+
+      setFacingRight(false);
+      setState('sit');
+      isDroppingRef.current = true;
+      setIsDropping(true);
+
+      const { mascotW } = getMascotDimensions();
+      const vw = window.innerWidth;
+      const clampedStartX = Math.min(Math.max(8, startX), vw - mascotW - 8);
+
+      mvX.set(Math.round(clampedStartX));
+      mvY.set(Math.round(startY));
+      posRef.current = { x: Math.round(clampedStartX), y: Math.round(startY) };
+
+      const now = performance.now();
+      dropPhysicsRef.current = {
+        active: true,
+        cardId: prodId,
+        x: clampedStartX,
+        y: startY,
+        startTime: now,
+        lastTime: now,
+        afterLandMode,
+        customSpeech,
+      };
+
+      const step = (ts: number) => {
+        const phys = dropPhysicsRef.current;
+        if (!phys || !phys.active) return;
+
+        const dt = Math.min(0.05, Math.max(0.001, (ts - phys.lastTime) / 1000));
+        phys.lastTime = ts;
+        const elapsed = (ts - phys.startTime) / 1000;
+
+        const targetEl = document.querySelector<HTMLElement>(
+          `[data-product-card="${phys.cardId}"]`
+        );
+        if (!targetEl) {
+          stopMotionAnims();
+          return;
+        }
+
+        const { seatX, walkStartX, seatY, walkY } = getOrderBtnAnchors(targetEl);
+        const destX =
+          phys.afterLandMode === 'sit' ? seatX : Math.max(8, walkStartX);
+        const destY = phys.afterLandMode === 'sit' ? seatY : walkY;
+
+        // Smooth gentle steering toward Order Now box X
+        phys.x += (destX - phys.x) * Math.min(1, dt * 3.8);
+
+        // Slow, graceful parachute descent speed (~95-150 px/s)
+        const diffY = destY - phys.y;
+        if (diffY > 0) {
+          const speed = Math.min(150, Math.max(92, diffY * 0.62));
+          phys.y = Math.min(destY, phys.y + speed * dt);
+        } else {
+          phys.y = Math.max(destY, phys.y - 135 * dt);
+        }
+
+        // Soft side-to-side balloon breeze sway (fades out cleanly right as paws touch the box)
+        const remainingY = Math.abs(destY - phys.y);
+        const swayAmp = Math.min(1, remainingY / 55) * 14;
+        const swayX = Math.sin(elapsed * 3.1) * swayAmp;
+
+        const winW = window.innerWidth;
+        const { mascotW: curW } = getMascotDimensions();
+        const renderX = Math.round(
+          Math.min(Math.max(8, phys.x + swayX), winW - curW - 8)
+        );
+        const renderY = Math.round(phys.y);
+
+        mvX.set(renderX);
+        mvY.set(renderY);
+        posRef.current = { x: renderX, y: renderY };
+
+        if (Math.abs(destY - phys.y) <= 2 && Math.abs(destX - phys.x) <= 7) {
+          phys.active = false;
+          dropPhysicsRef.current = null;
+          dropRafRef.current = null;
+          isDroppingRef.current = false;
+          setIsDropping(false);
+
+          mvX.set(Math.round(destX));
+          mvY.set(Math.round(destY));
+          posRef.current = { x: Math.round(destX), y: Math.round(destY) };
+
+          if (phys.afterLandMode === 'sit') {
+            setFacingRight(false);
+            setState('sit');
+            if (!phys.customSpeech && matched) {
+              setSpeech(
+                matched.discountPercent && matched.discountPercent >= 15
+                  ? `Pika-Pika! -${matched.discountPercent}% দারুণ অফার! ⚡`
+                  : `Pika-Pika! এটার দারুণ অফার! ⚡`
+              );
+            }
+          } else {
+            // Walk across top of Order Now box after landing
+            setFacingRight(true);
+            setState('walk');
+            tweenX(seatX, 1.15, 'linear');
+            mvY.set(Math.round(walkY));
+
+            strollTimerRef.current = window.setTimeout(() => {
+              if (stateRef.current !== 'walk') return;
+              const settleEl = document.querySelector<HTMLElement>(
+                `[data-product-card="${phys.cardId}"]`
+              );
+              const settled = getOrderBtnAnchors(settleEl ?? targetEl);
+              setFacingRight(false);
+              tweenX(settled.seatX, 0.22, [0.22, 1, 0.36, 1]);
+              tweenY(settled.seatY, 0.24, [0.22, 1, 0.36, 1]);
+              const strikeTease = Math.random() < 0.38;
+              setState(strikeTease ? 'tease' : 'sit');
+              if (strikeTease && !phys.customSpeech) {
+                setSpeech(TEASE_LINES[Math.floor(Math.random() * TEASE_LINES.length)]);
+              }
+            }, 1200);
+          }
+          return;
+        }
+
+        dropRafRef.current = window.requestAnimationFrame(step);
+      };
+
+      dropRafRef.current = window.requestAnimationFrame(step);
+    },
+    [
+      clearMoveTimers,
+      getOrderBtnAnchors,
+      mvX,
+      mvY,
+      products,
+      stopMotionAnims,
+      tweenX,
+      tweenY,
+    ]
+  );
+
   const moveToProductCard = useCallback(
     (
       cardEl: HTMLElement,
@@ -415,6 +604,31 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       const { seatX, walkStartX, seatY, walkY } = getOrderBtnAnchors(cardEl);
       const prodId = cardEl.dataset.productCard ?? null;
       const isSameCard = prodId !== null && prodId === targetProductIdRef.current;
+
+      if (mode === 'sit' && (fromAbove || !hasVisibleOrderBoxRef.current)) {
+        const { isMobile, mascotH } = getMascotDimensions();
+        const dropStartY = Math.min(
+          seatY - Math.round(mascotH * 1.45),
+          isMobile ? 46 : 72
+        );
+        const startX = hasVisibleOrderBoxRef.current
+          ? (posRef.current.x + seatX) * 0.5
+          : seatX;
+        startBalloonDrop(cardEl, startX, dropStartY, 'sit', customSpeech);
+        return;
+      }
+
+      if ((mode === 'walk' || mode === 'run') && (!isSameCard || !hasVisibleOrderBoxRef.current || fromAbove)) {
+        const { isMobile, mascotH } = getMascotDimensions();
+        const landX = Math.max(8, walkStartX);
+        const dropStartY = Math.min(
+          walkY - Math.round(mascotH * 1.2),
+          isMobile ? 46 : 72
+        );
+        const startX = hasVisibleOrderBoxRef.current ? posRef.current.x : landX;
+        startBalloonDrop(cardEl, startX, dropStartY, mode, customSpeech);
+        return;
+      }
 
       setTargetProductId(prodId);
       setHasVisibleOrderBox(true);
@@ -437,62 +651,17 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       if (mode === 'sit') {
         setFacingRight(false);
         setState('sit');
-
-        if (fromAbove || !hasVisibleOrderBoxRef.current) {
-          const { isMobile, mascotH } = getMascotDimensions();
-          const dropStartY = Math.min(
-            seatY - Math.round(mascotH * 1.15),
-            isMobile ? 48 : 74
-          );
-          if (!hasVisibleOrderBoxRef.current) {
-            mvX.set(seatX);
-          } else {
-            tweenX(seatX, 0.5, [0.22, 1, 0.36, 1]);
-          }
-          mvY.set(dropStartY);
-          isDroppingRef.current = true;
-          setIsDropping(true);
-          tweenY(seatY, 0.56, [0.22, 1, 0.36, 1]);
-          dropTimerRef.current = window.setTimeout(() => {
-            isDroppingRef.current = false;
-            setIsDropping(false);
-          }, 560);
-        } else {
-          tweenX(seatX, 0.32, [0.22, 1, 0.36, 1]);
-          tweenY(seatY, 0.32, [0.22, 1, 0.36, 1]);
-        }
+        tweenX(seatX, 0.32, [0.22, 1, 0.36, 1]);
+        tweenY(seatY, 0.32, [0.22, 1, 0.36, 1]);
         return;
       }
 
-      // Strictly ONLY walk/run ON TOP OF an Order Now box!
+      // Same card: walk/run straight across top of Order Now box
       const landX = Math.max(8, walkStartX);
       const arrivalDuration = mode === 'run' ? 340 : 480;
-
-      if (!isSameCard || !hasVisibleOrderBoxRef.current) {
-        const { isMobile, mascotH } = getMascotDimensions();
-        const dropStartY = Math.min(
-          walkY - Math.round(mascotH * 0.9),
-          isMobile ? 48 : 74
-        );
-        if (!hasVisibleOrderBoxRef.current) {
-          mvX.set(landX);
-        } else {
-          tweenX(landX, arrivalDuration / 1000, [0.22, 1, 0.36, 1]);
-        }
-        mvY.set(dropStartY);
-        isDroppingRef.current = true;
-        setIsDropping(true);
-        tweenY(walkY, arrivalDuration / 1000, [0.22, 1, 0.36, 1]);
-        dropTimerRef.current = window.setTimeout(() => {
-          isDroppingRef.current = false;
-          setIsDropping(false);
-        }, arrivalDuration);
-        setFacingRight(landX > posRef.current.x);
-      } else {
-        setFacingRight(landX > posRef.current.x);
-        tweenX(landX, arrivalDuration / 1000, 'linear');
-        tweenY(walkY, 0.2, [0.22, 1, 0.36, 1]);
-      }
+      setFacingRight(landX > posRef.current.x);
+      tweenX(landX, arrivalDuration / 1000, 'linear');
+      tweenY(walkY, 0.2, [0.22, 1, 0.36, 1]);
       setState(mode);
 
       moveTimerRef.current = window.setTimeout(() => {
@@ -503,11 +672,10 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
           : cardEl;
         const fresh = getOrderBtnAnchors(freshEl ?? cardEl);
 
-        // Phase 2: Walk smoothly rightward straight across top of Order Now box!
         setFacingRight(true);
         setState('walk');
         tweenX(fresh.seatX, 1.15, 'linear');
-        mvY.set(fresh.walkY);
+        mvY.set(Math.round(fresh.walkY));
 
         strollTimerRef.current = window.setTimeout(() => {
           if (stateRef.current !== 'walk') return;
@@ -516,7 +684,6 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
             : cardEl;
           const settled = getOrderBtnAnchors(settleEl ?? cardEl);
 
-          // Phase 3: Sit naturally on top of the Order Now box!
           setFacingRight(false);
           tweenX(settled.seatX, 0.22, [0.22, 1, 0.36, 1]);
           tweenY(settled.seatY, 0.24, [0.22, 1, 0.36, 1]);
@@ -531,9 +698,9 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
     [
       clearMoveTimers,
       getOrderBtnAnchors,
-      mvX,
       mvY,
       products,
+      startBalloonDrop,
       stopMotionAnims,
       tweenX,
       tweenY,
@@ -596,7 +763,8 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       if (
         !options?.force &&
         mode === 'walk' &&
-        (stateRef.current === 'drag' ||
+        (isDroppingRef.current ||
+          stateRef.current === 'drag' ||
           stateRef.current === 'headpat' ||
           stateRef.current === 'poke' ||
           stateRef.current === 'pokeball' ||
@@ -820,7 +988,9 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       const scrollingDown = currentScrollY >= lastScrollYRef.current;
       lastScrollYRef.current = currentScrollY;
 
-      if (isDragging || stateRef.current === 'drag') return;
+      if (isDragging || stateRef.current === 'drag') {
+        return;
+      }
 
       const vh = window.innerHeight;
       const isMobile = window.innerWidth < 640;
@@ -878,7 +1048,12 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
           }
 
           const nextCard = pool[Math.floor(Math.random() * pool.length)];
-          moveToProductCard(nextCard, 'sit', undefined, true);
+          moveToProductCard(
+            nextCard,
+            'sit',
+            'বেলুন নিয়ে নিচের প্রোডাক্টে নামছি! 🎈',
+            true
+          );
         } else if (visibleCards.length === 0) {
           clearMoveTimers();
           stopMotionAnims();
@@ -888,15 +1063,18 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
         return;
       }
 
+      // Let active rAF balloon parachute continue floating slowly & chasing target Order Now box!
+      if (isDroppingRef.current && dropPhysicsRef.current?.active) {
+        return;
+      }
+
       // Locked 1:1 onto his Order Now box during scroll!
       if (stateRef.current === 'walk' || stateRef.current === 'run') {
         if (yAnimRef.current) {
           yAnimRef.current.stop();
           yAnimRef.current = null;
         }
-        mvY.set(walkY);
-      } else if (isDroppingRef.current) {
-        tweenY(seatY, 0.3, [0.22, 1, 0.36, 1]);
+        mvY.set(Math.round(walkY));
       } else {
         snapTo(seatX, seatY);
       }
@@ -919,7 +1097,6 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
     pickNextProductSpot,
     snapTo,
     stopMotionAnims,
-    tweenY,
   ]);
 
   // Pointer Drag & Drop + Electric Poke handling
@@ -957,7 +1134,7 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
         const vh = window.innerHeight;
         const { mascotW, mascotH } = getMascotDimensions();
         const nextX = Math.min(Math.max(8, start.origX + dx), vw - mascotW - 8);
-        const nextY = Math.min(Math.max(40, start.origY + dy), vh - mascotH - 40);
+        const nextY = Math.min(Math.max(12, start.origY + dy), vh - mascotH - 24);
         snapTo(nextX, nextY);
       }
     };
@@ -971,51 +1148,56 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
       setIsDragging(false);
 
       if (start?.moved) {
-        const cards = Array.from(
-          document.querySelectorAll<HTMLElement>('[data-product-card]')
-        );
-        let droppedOn = cards.find((card) => {
-          const r = card.getBoundingClientRect();
-          return (
-            upEvt.clientX >= r.left - 12 &&
-            upEvt.clientX <= r.right + 12 &&
-            upEvt.clientY >= r.top - 24 &&
-            upEvt.clientY <= r.bottom + 14
-          );
-        });
 
-        // Strictly Order-Now-only: snap to nearest visible Order Now box
-        if (!droppedOn) {
-          const visible = getVisibleOrderCards();
-          let bestDist = Infinity;
-          visible.forEach((card) => {
-            const pid = card.dataset.productCard;
-            const btn = pid
-              ? card.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
-              : null;
-            const r = (btn ?? card).getBoundingClientRect();
-            const d = Math.hypot(
+        const visible = getVisibleOrderCards();
+        const cards =
+          visible.length > 0
+            ? visible
+            : Array.from(document.querySelectorAll<HTMLElement>('[data-product-card]'));
+
+        // Prefer card underneath pointer horizontally, otherwise nearest visible Order Now box
+        let droppedOn: HTMLElement | undefined;
+        let bestDist = Infinity;
+        cards.forEach((card) => {
+          const pid = card.dataset.productCard;
+          const btn = pid
+            ? card.querySelector<HTMLElement>(`[data-order-now-btn="${pid}"]`)
+            : null;
+          const r = (btn ?? card).getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          const horizMatch =
+            upEvt.clientX >= cardRect.left - 16 && upEvt.clientX <= cardRect.right + 16;
+          const d =
+            Math.hypot(
               upEvt.clientX - (r.left + r.width / 2),
               upEvt.clientY - (r.top + r.height / 2)
-            );
-            if (d < bestDist) {
-              bestDist = d;
-              droppedOn = card;
-            }
-          });
-        }
+            ) * (horizMatch ? 0.55 : 1);
+          if (d < bestDist) {
+            bestDist = d;
+            droppedOn = card;
+          }
+        });
 
         if (droppedOn) {
           const prod = products.find(
             (p) => p.id === droppedOn?.dataset.productCard
           );
-          setFacingRight(false);
-          moveToProductCard(
+          const { seatY } = getOrderBtnAnchors(droppedOn);
+          const releaseX = posRef.current.x;
+          // If released high up, float straight from exact release height; otherwise puff balloons slightly above box
+          const releaseY =
+            posRef.current.y < seatY - 24
+              ? posRef.current.y
+              : Math.min(posRef.current.y, seatY - 72);
+
+          startBalloonDrop(
             droppedOn,
+            releaseX,
+            releaseY,
             'sit',
             prod
-              ? `Pika! ${prod.name.split(' ').slice(0, 2).join(' ')} (${formatBDT(prod.price)}) ⚡`
-              : 'Pika! Nice landing!'
+              ? `বেলুন নিয়ে নামছি! ${prod.name.split(' ').slice(0, 2).join(' ')} (${formatBDT(prod.price)}) 🎈`
+              : 'Wheee! বেলুন নিয়ে নামছি! 🎈'
           );
         } else {
           setTargetProductId(null);
@@ -1072,10 +1254,6 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
     ? products.find((p) => p.id === targetProductId) ?? null
     : null;
 
-  if (!minimized && !hasVisibleOrderBox) {
-    return null;
-  }
-
   if (minimized) {
     return (
       <motion.button
@@ -1096,249 +1274,260 @@ export function PikachuMascot({ products, onInspectProduct }: PikachuMascotProps
   const isWalkingOrRunning = state === 'walk' || state === 'run';
   const showBubbleOnLeft = bubbleOnLeft;
 
+  if (!hasVisibleOrderBox) {
+    return null;
+  }
+
   return (
     <motion.div
       aria-live="polite"
       className="fixed top-0 left-0 z-30 pointer-events-none select-none"
       style={{ x: mvX, y: mvY }}
     >
-      <div className="relative pointer-events-auto">
-        {/* Ambient Electric Sparkles */}
-        {!isWalkingOrRunning && state !== 'sleep' && (
-          <div className="pointer-events-none">
-            <motion.span
-              animate={{ opacity: [0.45, 1, 0.45], scale: [0.85, 1.15, 0.85] }}
-              transition={{ duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute -right-1 top-2 text-amber-500 text-xs font-bold select-none"
-            >
-              ⚡
-            </motion.span>
-            <motion.span
-              animate={{ opacity: [0.35, 0.95, 0.35], y: [0, -4, 0] }}
-              transition={{ duration: 2.3, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
-              className="absolute -left-1.5 top-8 text-yellow-500 text-xs font-bold select-none"
-            >
-              ✦
-            </motion.span>
-          </div>
-        )}
-
-        {/* Floating Hearts during Headpat */}
-        <AnimatePresence>
-          {state === 'headpat' && (
-            <div className="absolute -top-6 inset-x-0 flex justify-center pointer-events-none">
-              {[0, 1, 2].map((i) => (
+          <div className="relative pointer-events-auto">
+            {/* Ambient Electric Sparkles */}
+            {!isWalkingOrRunning && state !== 'sleep' && (
+              <div className="pointer-events-none">
                 <motion.span
-                  key={i}
-                  initial={{ opacity: 0, y: 6, scale: 0.5 }}
-                  animate={{
-                    opacity: [0, 1, 0],
-                    y: [-2, -20 - i * 4, -32 - i * 4],
-                    x: (i - 1) * 14,
-                    scale: [0.6, 1.15, 0.85],
-                  }}
-                  transition={{
-                    duration: 1.35,
-                    repeat: Infinity,
-                    delay: i * 0.3,
-                    ease: 'easeOut',
-                  }}
-                  className="text-rose-500 text-sm font-bold drop-shadow-xs"
+                  animate={{ opacity: [0.45, 1, 0.45], scale: [0.85, 1.15, 0.85] }}
+                  transition={{ duration: 1.9, repeat: Infinity, ease: 'easeInOut' }}
+                  className="absolute -right-1 top-2 text-amber-500 text-xs font-bold select-none"
                 >
-                  ♥
+                  ⚡
                 </motion.span>
-              ))}
-            </div>
-          )}
-        </AnimatePresence>
-
-        {/* Floating Zzz when Sleeping */}
-        <AnimatePresence>
-          {state === 'sleep' && (
-            <div className="absolute -top-5 right-2 pointer-events-none">
-              {['Z', 'z', 'z'].map((ch, idx) => (
                 <motion.span
-                  key={idx}
-                  initial={{ opacity: 0, y: 4, x: 0 }}
-                  animate={{
-                    opacity: [0, 1, 0],
-                    y: [2, -14 - idx * 5, -24 - idx * 5],
-                    x: [0, 6 + idx * 3, 10 + idx * 4],
-                  }}
-                  transition={{
-                    duration: 2.0,
-                    repeat: Infinity,
-                    delay: idx * 0.45,
-                    ease: 'easeOut',
-                  }}
-                  className="inline-block font-display font-extrabold text-xs text-amber-600"
+                  animate={{ opacity: [0.35, 0.95, 0.35], y: [0, -4, 0] }}
+                  transition={{ duration: 2.3, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
+                  className="absolute -left-1.5 top-8 text-yellow-500 text-xs font-bold select-none"
                 >
-                  {ch}
+                  ✦
                 </motion.span>
-              ))}
-            </div>
-          )}
-        </AnimatePresence>
+              </div>
+            )}
 
-        {/* Compact Pokéball Best-Deal Mini-Button when Speech Bubble is hidden */}
-        {(isWalkingOrRunning || state === 'sleep') && (
-          <button
-            type="button"
-            onClick={handleFindBestDeal}
-            title="Find best discounted deal! (Pokéball)"
-            aria-label="Run to best discounted product"
-            className="absolute -right-2 top-2 z-20 w-7 h-7 rounded-full bg-white/95 hover:bg-amber-50 border border-amber-300 shadow-md flex items-center justify-center transition-transform hover:scale-110 active:scale-90"
-          >
-            <PokeballIcon className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Side Speech Bubble */}
-        <AnimatePresence>
-          {!isWalkingOrRunning && state !== 'sleep' && (
-            <motion.div
-              key={`${state}-${targetProductId ?? 'free'}-${speech}`}
-              initial={{ opacity: 0, scale: 0.9, x: showBubbleOnLeft ? 6 : -6 }}
-              animate={{ opacity: 1, scale: 1, x: 0 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ duration: 0.18 }}
-              className={`absolute z-30 flex items-center gap-1.5 backdrop-blur-md shadow-md rounded-2xl pl-2.5 pr-1.5 py-1.5 text-[11px] font-semibold border ${
-                showBubbleOnLeft
-                  ? 'right-full mr-1 top-3 max-w-[168px] sm:max-w-[195px]'
-                  : 'left-1/2 -translate-x-1/2 bottom-full mb-1 whitespace-nowrap'
-              } ${
-                state === 'headpat'
-                  ? 'bg-rose-50/95 border-rose-300 text-rose-900'
-                  : state === 'poke' || state === 'pokeball'
-                    ? 'bg-amber-100/95 border-amber-400 text-amber-950'
-                    : state === 'drag'
-                      ? 'bg-orange-50/95 border-orange-300 text-orange-950'
-                      : 'bg-white/95 border-amber-300 text-slate-800'
-              }`}
-            >
-              {showBubbleOnLeft && (
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-inherit border-r border-t border-inherit"
-                />
+            {/* Floating Hearts during Headpat */}
+            <AnimatePresence>
+              {state === 'headpat' && (
+                <div className="absolute -top-6 inset-x-0 flex justify-center pointer-events-none">
+                  {[0, 1, 2].map((i) => (
+                    <motion.span
+                      key={i}
+                      initial={{ opacity: 0, y: 6, scale: 0.5 }}
+                      animate={{
+                        opacity: [0, 1, 0],
+                        y: [-2, -20 - i * 4, -32 - i * 4],
+                        x: (i - 1) * 14,
+                        scale: [0.6, 1.15, 0.85],
+                      }}
+                      transition={{
+                        duration: 1.35,
+                        repeat: Infinity,
+                        delay: i * 0.3,
+                        ease: 'easeOut',
+                      }}
+                      className="text-rose-500 text-sm font-bold drop-shadow-xs"
+                    >
+                      ♥
+                    </motion.span>
+                  ))}
+                </div>
               )}
+            </AnimatePresence>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (targetProduct) {
-                    onInspectProduct(targetProduct);
-                  } else {
-                    pickNextProductSpot('run');
-                  }
-                }}
-                className="text-left leading-snug hover:text-amber-700 transition-colors line-clamp-2"
-              >
-                {speech}
-              </button>
+            {/* Floating Zzz when Sleeping */}
+            <AnimatePresence>
+              {state === 'sleep' && (
+                <div className="absolute -top-5 right-2 pointer-events-none">
+                  {['Z', 'z', 'z'].map((ch, idx) => (
+                    <motion.span
+                      key={idx}
+                      initial={{ opacity: 0, y: 4, x: 0 }}
+                      animate={{
+                        opacity: [0, 1, 0],
+                        y: [2, -14 - idx * 5, -24 - idx * 5],
+                        x: [0, 6 + idx * 3, 10 + idx * 4],
+                      }}
+                      transition={{
+                        duration: 2.0,
+                        repeat: Infinity,
+                        delay: idx * 0.45,
+                        ease: 'easeOut',
+                      }}
+                      className="inline-block font-display font-extrabold text-xs text-amber-600"
+                    >
+                      {ch}
+                    </motion.span>
+                  ))}
+                </div>
+              )}
+            </AnimatePresence>
 
+            {/* Compact Pokéball Best-Deal Mini-Button when Speech Bubble is hidden */}
+            {(isWalkingOrRunning || state === 'sleep') && (
               <button
                 type="button"
                 onClick={handleFindBestDeal}
                 title="Find best discounted deal! (Pokéball)"
                 aria-label="Run to best discounted product"
-                className="w-5 h-5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0 transition-transform active:scale-90"
+                className="absolute -right-2 top-2 z-20 w-7 h-7 rounded-full bg-white/95 hover:bg-amber-50 border border-amber-300 shadow-md flex items-center justify-center transition-transform hover:scale-110 active:scale-90"
               >
-                <PokeballIcon className="w-3.5 h-3.5" />
+                <PokeballIcon className="w-4 h-4" />
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setMinimized(true);
-                }}
-                aria-label="Minimize Pikachu pet"
-                className="w-4 h-4 rounded-full hover:bg-slate-200/70 text-slate-400 hover:text-slate-700 flex items-center justify-center shrink-0"
-              >
-                <X className="w-2.5 h-2.5" />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            {/* Side Speech Bubble */}
+            <AnimatePresence>
+              {!isWalkingOrRunning && state !== 'sleep' && (
+                <motion.div
+                  key={`${state}-${targetProductId ?? 'free'}-${speech}`}
+                  initial={{ opacity: 0, scale: 0.9, x: showBubbleOnLeft ? 6 : -6 }}
+                  animate={{ opacity: 1, scale: 1, x: 0 }}
+                  exit={{ opacity: 0, scale: 0.9 }}
+                  transition={{ duration: 0.18 }}
+                  className={`absolute z-30 flex items-center gap-1.5 backdrop-blur-md shadow-md rounded-2xl pl-2.5 pr-1.5 py-1.5 text-[11px] font-semibold border ${
+                    showBubbleOnLeft
+                      ? 'right-full mr-1 top-3 max-w-[168px] sm:max-w-[195px]'
+                      : 'left-1/2 -translate-x-1/2 bottom-full mb-1 whitespace-nowrap'
+                  } ${
+                    state === 'headpat'
+                      ? 'bg-rose-50/95 border-rose-300 text-rose-900'
+                      : state === 'poke' || state === 'pokeball'
+                        ? 'bg-amber-100/95 border-amber-400 text-amber-950'
+                        : state === 'drag'
+                          ? 'bg-orange-50/95 border-orange-300 text-orange-950'
+                          : 'bg-white/95 border-amber-300 text-slate-800'
+                  }`}
+                >
+                  {showBubbleOnLeft && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rotate-45 bg-inherit border-r border-t border-inherit"
+                    />
+                  )}
 
-        {/* Authentic 46-Frame Shimeji Pikachu Sprite */}
-        <motion.div
-          onPointerDown={handlePointerDown}
-          role="button"
-          tabIndex={0}
-          aria-label="Interactive Pikachu Pet. Drag to move, hover ears to headpat, or tap for electric spark."
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              if (targetProduct) onInspectProduct(targetProduct);
-            }
-          }}
-          animate={
-            state === 'poke'
-              ? { y: [0, -10, 0], rotate: [0, -5, 5, 0] }
-              : state === 'drag'
-                ? { rotate: [-4, 4, -4] }
-                : state === 'headpat'
-                  ? { y: [0, -3, 0] }
-                  : isWalkingOrRunning
-                    ? { y: [0, -2.5, 0] }
-                    : { y: 0 }
-          }
-          transition={{
-            duration:
-              state === 'poke'
-                ? 0.35
-                : state === 'drag'
-                  ? 0.38
-                  : isWalkingOrRunning
-                    ? 0.28
-                    : 0.4,
-            repeat: state === 'poke' || !isWalkingOrRunning && state !== 'drag' && state !== 'headpat' ? 0 : Infinity,
-            ease: 'easeInOut',
-          }}
-          className={`relative w-[84px] h-[84px] sm:w-[104px] sm:h-[104px] touch-none focus-visible:outline-none ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
-        >
-          {/* Dedicated Headpat Hover Zone on Ears/Head */}
-          <div
-            onMouseEnter={handleHeadMouseEnter}
-            onMouseLeave={handleHeadMouseLeave}
-            className="absolute top-0 left-2 right-2 h-[48%] z-30 rounded-t-full"
-            title="Hover to headpat Pikachu!"
-          />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (targetProduct) {
+                        onInspectProduct(targetProduct);
+                      } else {
+                        pickNextProductSpot('run');
+                      }
+                    }}
+                    className="text-left leading-snug hover:text-amber-700 transition-colors line-clamp-2"
+                  >
+                    {speech}
+                  </button>
 
-          {/* Subtle Contact Ground Shadow on top of the Order Now Box */}
-          {!isDragging && !isDropping && (
-            <div
-              aria-hidden="true"
-              className={`absolute bottom-0 left-1/2 -translate-x-1/2 h-2 rounded-full bg-slate-950/20 blur-[1.5px] transition-all duration-200 ${
-                state === 'sleep' || state === 'yawn'
-                  ? 'w-[72%]'
-                  : isWalkingOrRunning
-                    ? 'w-[46%]'
-                    : 'w-[58%]'
+                  <button
+                    type="button"
+                    onClick={handleFindBestDeal}
+                    title="Find best discounted deal! (Pokéball)"
+                    aria-label="Run to best discounted product"
+                    className="w-5 h-5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0 transition-transform active:scale-90"
+                  >
+                    <PokeballIcon className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMinimized(true);
+                    }}
+                    aria-label="Minimize Pikachu pet"
+                    className="w-4 h-4 rounded-full hover:bg-slate-200/70 text-slate-400 hover:text-slate-700 flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Authentic 46-Frame Shimeji Pikachu Sprite */}
+            <motion.div
+              onPointerDown={handlePointerDown}
+              role="button"
+              tabIndex={0}
+              aria-label="Interactive Pikachu Pet. Drag to move, hover ears to headpat, or tap for electric spark."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  if (targetProduct) onInspectProduct(targetProduct);
+                }
+              }}
+              animate={
+                isDropping
+                  ? { rotate: [-6, 6, -6], y: [0, -3, 0] }
+                  : state === 'poke'
+                    ? { y: [0, -10, 0], rotate: [0, -5, 5, 0] }
+                    : state === 'drag'
+                      ? { rotate: [-4, 4, -4] }
+                      : state === 'headpat'
+                        ? { y: [0, -3, 0] }
+                        : isWalkingOrRunning
+                          ? { y: [0, -2.5, 0] }
+                          : { y: 0, rotate: 0 }
+              }
+              transition={{
+                duration: isDropping
+                  ? 1.5
+                  : state === 'poke'
+                    ? 0.35
+                    : state === 'drag'
+                      ? 0.38
+                      : isWalkingOrRunning
+                        ? 0.28
+                        : 0.4,
+                repeat:
+                  isDropping || isWalkingOrRunning || state === 'drag' || state === 'headpat'
+                    ? Infinity
+                    : 0,
+                ease: 'easeInOut',
+              }}
+              className={`relative w-[96px] h-[96px] sm:w-[128px] sm:h-[128px] touch-none focus-visible:outline-none ${
+                isDragging ? 'cursor-grabbing' : 'cursor-grab'
               }`}
-            />
-          )}
+            >
+              {/* Dedicated Headpat Hover Zone on Ears/Head */}
+              <div
+                onMouseEnter={handleHeadMouseEnter}
+                onMouseLeave={handleHeadMouseLeave}
+                className="absolute top-0 left-2 right-2 h-[48%] z-30 rounded-t-full"
+                title="Hover to headpat Pikachu!"
+              />
 
-          {/* Horizontal Flip Wrapper separated from Motion transform */}
-          <div
-            className={`relative w-full h-full ${
-              facingRight ? '-scale-x-100' : ''
-            }`}
-          >
-            <img
-              src={currentSpriteSrc}
-              alt="Pikachu Shimeji Pet"
-              draggable={false}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain object-bottom drop-shadow-[0_4px_10px_rgba(15,23,42,0.18)] pointer-events-none select-none"
-            />
+              {/* Subtle Contact Ground Shadow on top of the Order Now Box */}
+              {!isDragging && !isDropping && (
+                <div
+                  aria-hidden="true"
+                  className={`absolute bottom-0 left-1/2 -translate-x-1/2 h-2 rounded-full bg-slate-950/20 blur-[1.5px] transition-all duration-200 ${
+                    state === 'sleep' || state === 'yawn'
+                      ? 'w-[72%]'
+                      : isWalkingOrRunning
+                        ? 'w-[46%]'
+                        : 'w-[58%]'
+                  }`}
+                />
+              )}
+
+              {/* Horizontal Flip Wrapper separated from Motion transform */}
+              <div
+                className={`relative w-full h-full ${
+                  facingRight ? '-scale-x-100' : ''
+                }`}
+              >
+                <img
+                  src={currentSpriteSrc}
+                  alt="Pikachu Shimeji Pet"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  style={{ imageRendering: '-webkit-optimize-contrast' }}
+                  className="w-full h-full object-contain object-bottom contrast-[1.07] saturate-[1.08] drop-shadow-[0_2px_4px_rgba(15,23,42,0.16)] pointer-events-none select-none"
+                />
+              </div>
+            </motion.div>
           </div>
         </motion.div>
-      </div>
-    </motion.div>
   );
 }
